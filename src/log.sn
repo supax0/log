@@ -1,0 +1,7 @@
+// The root file of the log package: the Arabic spellings of its modules.
+
+module export { ar: تصدير };
+module logger { ar: مسجل };
+module metrics { ar: مقاييس };
+module structured { ar: منظم };
+module trace { ar: تتبع };

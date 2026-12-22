@@ -1,0 +1,19 @@
+[package]
+name = "log"
+version = "0.1.2"
+description = "Structured logs, tracing and metrics"
+license = "MIT"
+repository = "https://github.com/supax0/log"
+
+[package.names]
+ar = "سجلات"
+
+[dependencies]
+datetime = "0.1.2"
+json = "0.1.2"
+
+[dev-dependencies]
+data_encoding = "0.1.2"
+
+[lib]
+path = "src/log.sn"
