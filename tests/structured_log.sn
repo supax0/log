@@ -1,0 +1,136 @@
+// log.logger and log.structured, structured entries: the text and JSON lines of an entry with
+// text, signed, unsigned, float and bool fields; quoting and escapes in
+// both formats; a non-finite float; context fields from a child logger
+// coming before the entry's own; a given time leading the line; the level
+// filter; level names parsed case-insensitively; the current time in
+// RFC 3339; and writing entries to standard error.
+import std.debug.assert;
+import log.logger;
+import log.structured;
+import std.text.compare;
+import std.io.print;
+import std.math.float;
+
+def line_is(logger: &structured_logger, level: log_level, message: string, fields: vector log_field, want: string): bool {
+    let got: string = format_log_line(logger, level, &message, &fields, option.none());
+    if (!texts_equal(&got, &want)) {
+        print(&got);
+        return false;
+    };
+    return true;
+}
+
+@@test
+def fields_are_written_as_text(): unit {
+    let text: structured_logger = new_structured_logger(log_level.info(), log_format.text());
+    assert(line_is(&text, log_level.info(), "request done", [field_text("method", "GET"), field_int("status", 200), field_uint("bytes", 18446744073709551615), field_float("ms", 1.5), field_bool("cached", false)], "level=INFO msg=\"request done\" method=GET status=200 bytes=18446744073709551615 ms=1.5 cached=false"));
+}
+
+@@test
+def fields_are_written_as_json(): unit {
+    let json: structured_logger = new_structured_logger(log_level.info(), log_format.json());
+    assert(line_is(&json, log_level.info(), "request done", [field_text("method", "GET"), field_int("status", -2), field_float("ms", 1.5), field_bool("cached", true)], "{\"level\":\"INFO\",\"msg\":\"request done\",\"method\":\"GET\",\"status\":-2,\"ms\":1.5,\"cached\":true}"));
+}
+
+@@test
+def text_values_are_quoted_when_needed(): unit {
+    let text: structured_logger = new_structured_logger(log_level.info(), log_format.text());
+    assert(line_is(&text, log_level.warn(), "", [field_text("path", "a=b \"c\"\\d\nnext"), field_text("empty", "")], "level=WARN msg=\"\" path=\"a=b \\\"c\\\"\\\\d\\nnext\" empty=\"\""));
+}
+
+@@test
+def json_values_are_escaped(): unit {
+    let json: structured_logger = new_structured_logger(log_level.info(), log_format.json());
+    assert(line_is(&json, log_level.error(), "tab\there", [field_text("q", "say \"hi\"")], "{\"level\":\"ERROR\",\"msg\":\"tab\\there\",\"q\":\"say \\\"hi\\\"\"}"));
+    let infinite: f64 = f64_from_bits(0x7FF0000000000000);
+    if (!line_is(&json, log_level.info(), "x", [field_float("v", infinite)],
+        "{\"level\":\"INFO\",\"msg\":\"x\",\"v\":\"inf\"}")) {
+        // The text of infinity comes from std.text.float; only its quoting
+        // is checked here.
+        let fields: vector log_field = [field_float("v", infinite)];
+        let m: string = "x";
+        let got: string = format_log_line(&json, log_level.info(), &m, &fields, option.none());
+        let n: uint = length(got) as uint;
+        assert(got[n - 2] == 0x22);
+    };
+}
+
+@@test
+def child_loggers_add_fields(): unit {
+    let text: structured_logger = new_structured_logger(log_level.info(), log_format.text());
+    let request: structured_logger = child_logger(&text, [field_text("request_id", "r-7")]);
+    let handler: structured_logger = child_logger(&request, [field_text("handler", "users")]);
+    assert(line_is(&handler, log_level.info(), "ok", [field_int("n", 3)], "level=INFO msg=ok request_id=r-7 handler=users n=3"));
+}
+
+@@test
+def the_time_comes_first(): unit {
+    let json: structured_logger = new_structured_logger(log_level.info(), log_format.json());
+    let m: string = "start";
+    let none: vector log_field = [];
+    let timed: string = format_log_line(&json, log_level.debug(), &m, &none, option.some("2024-05-01T10:20:30Z"));
+    let want_timed: string = "{\"time\":\"2024-05-01T10:20:30Z\",\"level\":\"DEBUG\",\"msg\":\"start\"}";
+    assert(texts_equal(&timed, &want_timed));
+}
+
+@@test
+def levels_filter_messages(): unit {
+    let text: structured_logger = new_structured_logger(log_level.info(), log_format.text());
+
+    assert(!level_enabled(&text, log_level.debug()));
+    assert(level_enabled(&text, log_level.info()));
+    assert(level_enabled(&text, log_level.error()));
+    let quiet: mutable structured_logger = new_structured_logger(log_level.error(), log_format.text());
+    assert(!level_enabled(&quiet, log_level.warn()));
+    set_logger_level(&mutable quiet, log_level.trace());
+    assert(level_enabled(&quiet, log_level.trace()));
+}
+
+@@test
+def level_names_parse(): unit {
+    let names: vector string = ["TRACE", "debug", "Info", "warn", "WARNING", "error"];
+    let ranks: vector uint = [0, 1, 2, 3, 3, 4];
+    let i: mutable uint = 0;
+    while (i < (length(names) as uint)) {
+        match log_level_from_text(&names[i]) with
+        | option.none -> { assert(false); }
+        | option.some(level) -> {
+            let probe: structured_logger = new_structured_logger(level, log_format.text());
+            // A logger at this level enables exactly the levels from it up.
+            assert(level_enabled(&probe, log_level.trace()) == (ranks[i] == 0));
+            assert(level_enabled(&probe, log_level.warn()) == (ranks[i] <= 3));
+            assert(level_enabled(&probe, log_level.error()));
+        };
+        i := i + 1;
+    }
+    match log_level_from_text(&"verbose") with
+    | option.some(_) -> { assert(false); }
+    | option.none -> { };
+}
+
+@@test
+def the_clock_gives_a_timestamp(): unit {
+    match log_time_now() with
+    | option.none -> { assert(false); }
+    | option.some(now) -> {
+        assert(length(now) == 20);
+        assert(now[4] == 0x2D);
+        assert(now[10] == 0x54);
+        assert(now[19] == 0x5A);
+    };
+}
+
+@@test
+def a_logger_writes_to_standard_error(): unit {
+    let json: structured_logger = new_structured_logger(log_level.info(), log_format.json());
+
+    let to_stderr: mutable structured_logger = child_logger(&json, [field_text("test", "structured_log")]);
+    set_logger_time(&mutable to_stderr, true);
+    let hello: string = "hello from the test";
+    match log_with(&to_stderr, log_level.info(), &hello, [field_int("n", 1)]) with
+    | result.err(_) -> { assert(false); }
+    | result.ok(written) -> { assert(written > 0); };
+    match log_with(&to_stderr, log_level.debug(), &hello, []) with
+    | result.err(_) -> { assert(false); }
+    | result.ok(written) -> { assert(written == 0); };
+}

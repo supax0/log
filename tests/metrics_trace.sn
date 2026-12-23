@@ -1,7 +1,3 @@
-// اختبار: تشغيل
-// أهداف: arm64-darwin,x86_64-linux
-// خروج: 0
-// نظير: tests/ar/io/metrics_trace.sn
 // log.metrics, log.trace and log.export. A registry with a
 // counter (two label sets), a gauge set and moved, and a histogram writes
 // the expected exposition text, with escaped help and label values,
@@ -13,6 +9,8 @@
 // parsed, and malformed ones refused; a tracer continued from a context
 // parents its root spans on the remote span. A tracer with a random id
 // times a span with the clock.
+import std.debug.assert;
+import std.process.panic;
 import log.metrics;
 import log.trace;
 import log.structured;
@@ -53,7 +51,45 @@ def unhex(h: string): vector u8 {
     | result.err(_) -> { let none: vector u8 = []; return none; };
 }
 
-def main(): int {
+@@test
+def metrics_are_recorded_and_exported(): unit {
+    // ---------------------------------------------------------- metrics
+    let reg: mutable metrics_registry = metrics_registry_new();
+    let requests: string = "requests_total";
+    let temperature: string = "temperature";
+    let latency: string = "latency_seconds";
+    let requests_help: string = "Requests served.";
+    let temperature_help: string = "Line one\nline two";
+    let latency_help: string = "Latency.";
+    let no_labels: vector metric_label = [];
+    let get: vector metric_label = [metric_label_of("method", "GET")];
+    let post: vector metric_label = [metric_label_of("method", "PO\"ST")];
+    assert(succeeded(declare_counter(&mutable reg, &requests, &requests_help)));
+    assert(succeeded(declare_gauge(&mutable reg, &temperature, &temperature_help)));
+    let bounds: vector f64 = [0.1, 0.5, 1.0];
+    assert(succeeded(declare_histogram(&mutable reg, &latency, &latency_help, &bounds)));
+
+    assert(succeeded(counter_add(&mutable reg, &requests, &get, 1.0)));
+    assert(succeeded(counter_add(&mutable reg, &requests, &post, 1.0)));
+    assert(succeeded(counter_add(&mutable reg, &requests, &get, 2.0)));
+    assert(succeeded(gauge_set(&mutable reg, &temperature, &no_labels, 21.5)));
+    assert(succeeded(gauge_add(&mutable reg, &temperature, &no_labels, -1.5)));
+    let observations: vector f64 = [0.25, 0.5, 0.5, 2.0];
+    for o in &observations {
+        assert(succeeded(histogram_observe(&mutable reg, &latency, &no_labels, *o)));
+    }
+    match metric_value(&reg, &requests, &get) with
+    | option.some(v) -> { assert(v == 3.0); }
+    | option.none -> { assert(false); };
+    assert(histogram_count(&reg, &latency, &no_labels) == 4);
+
+    let want: string = "# HELP requests_total Requests served.\n# TYPE requests_total counter\nrequests_total{method=\"GET\"} 3\nrequests_total{method=\"PO\\\"ST\"} 1\n# HELP temperature Line one\\nline two\n# TYPE temperature gauge\ntemperature 20\n# HELP latency_seconds Latency.\n# TYPE latency_seconds histogram\nlatency_seconds_bucket{le=\"0.1\"} 0\nlatency_seconds_bucket{le=\"0.5\"} 3\nlatency_seconds_bucket{le=\"1\"} 3\nlatency_seconds_bucket{le=\"+Inf\"} 4\nlatency_seconds_sum 3.25\nlatency_seconds_count 4\n";
+    let got: string = metrics_to_text(&reg);
+    assert(text_is(&got, &want));
+}
+
+@@test
+def misused_metrics_are_rejected(): unit {
     // ---------------------------------------------------------- metrics
     let reg: mutable metrics_registry = metrics_registry_new();
     let requests: string = "requests_total";
@@ -67,92 +103,110 @@ def main(): int {
     let no_labels: vector metric_label = [];
     let get: vector metric_label = [metric_label_of("method", "GET")];
     let post: vector metric_label = [metric_label_of("method", "PO\"ST")];
-    if (!succeeded(declare_counter(&mutable reg, &requests, &requests_help))) { return 1; };
-    if (!succeeded(declare_gauge(&mutable reg, &temperature, &temperature_help))) { return 2; };
+    assert(succeeded(declare_counter(&mutable reg, &requests, &requests_help)));
+    assert(succeeded(declare_gauge(&mutable reg, &temperature, &temperature_help)));
     let bounds: vector f64 = [0.1, 0.5, 1.0];
-    if (!succeeded(declare_histogram(&mutable reg, &latency, &latency_help, &bounds))) { return 3; };
+    assert(succeeded(declare_histogram(&mutable reg, &latency, &latency_help, &bounds)));
 
-    if (!succeeded(counter_add(&mutable reg, &requests, &get, 1.0))) { return 4; };
-    if (!succeeded(counter_add(&mutable reg, &requests, &post, 1.0))) { return 5; };
-    if (!succeeded(counter_add(&mutable reg, &requests, &get, 2.0))) { return 6; };
-    if (!succeeded(gauge_set(&mutable reg, &temperature, &no_labels, 21.5))) { return 7; };
-    if (!succeeded(gauge_add(&mutable reg, &temperature, &no_labels, -1.5))) { return 8; };
+    assert(succeeded(counter_add(&mutable reg, &requests, &get, 1.0)));
+    assert(succeeded(counter_add(&mutable reg, &requests, &post, 1.0)));
+    assert(succeeded(counter_add(&mutable reg, &requests, &get, 2.0)));
+    assert(succeeded(gauge_set(&mutable reg, &temperature, &no_labels, 21.5)));
+    assert(succeeded(gauge_add(&mutable reg, &temperature, &no_labels, -1.5)));
     let observations: vector f64 = [0.25, 0.5, 0.5, 2.0];
     for o in &observations {
-        if (!succeeded(histogram_observe(&mutable reg, &latency, &no_labels, *o))) { return 9; };
+        assert(succeeded(histogram_observe(&mutable reg, &latency, &no_labels, *o)));
     }
-    match metric_value(&reg, &requests, &get) with
-    | option.some(v) -> { if (v != 3.0) { return 10; }; }
-    | option.none -> { return 11; };
-    if (histogram_count(&reg, &latency, &no_labels) != 4) { return 12; };
-
-    let want: string = "# HELP requests_total Requests served.\n# TYPE requests_total counter\nrequests_total{method=\"GET\"} 3\nrequests_total{method=\"PO\\\"ST\"} 1\n# HELP temperature Line one\\nline two\n# TYPE temperature gauge\ntemperature 20\n# HELP latency_seconds Latency.\n# TYPE latency_seconds histogram\nlatency_seconds_bucket{le=\"0.1\"} 0\nlatency_seconds_bucket{le=\"0.5\"} 3\nlatency_seconds_bucket{le=\"1\"} 3\nlatency_seconds_bucket{le=\"+Inf\"} 4\nlatency_seconds_sum 3.25\nlatency_seconds_count 4\n";
-    let got: string = metrics_to_text(&reg);
-    if (!text_is(&got, &want)) { return 13; };
 
     // Errors.
-    if (!fails_with(declare_counter(&mutable reg, &requests, &again), metrics_error.already_declared())) { return 20; };
+    assert(fails_with(declare_counter(&mutable reg, &requests, &again), metrics_error.already_declared()));
     let bad_name: string = "9lives";
-    if (!fails_with(declare_counter(&mutable reg, &bad_name, &empty), metrics_error.invalid_name())) { return 21; };
-    if (!fails_with(counter_add(&mutable reg, &temperature, &no_labels, 1.0), metrics_error.wrong_kind())) { return 22; };
-    if (!fails_with(counter_add(&mutable reg, &requests, &get, -1.0), metrics_error.invalid_value())) { return 23; };
+    assert(fails_with(declare_counter(&mutable reg, &bad_name, &empty), metrics_error.invalid_name()));
+    assert(fails_with(counter_add(&mutable reg, &temperature, &no_labels, 1.0), metrics_error.wrong_kind()));
+    assert(fails_with(counter_add(&mutable reg, &requests, &get, -1.0), metrics_error.invalid_value()));
     let missing: string = "missing";
-    if (!fails_with(gauge_set(&mutable reg, &missing, &no_labels, 1.0), metrics_error.not_declared())) { return 24; };
+    assert(fails_with(gauge_set(&mutable reg, &missing, &no_labels, 1.0), metrics_error.not_declared()));
     let flat: string = "flat";
     let same_bounds: vector f64 = [1.0, 1.0];
-    if (!fails_with(declare_histogram(&mutable reg, &flat, &empty, &same_bounds), metrics_error.invalid_bounds())) { return 25; };
+    assert(fails_with(declare_histogram(&mutable reg, &flat, &empty, &same_bounds), metrics_error.invalid_bounds()));
     let colon: vector metric_label = [metric_label_of("a:b", "x")];
-    if (!fails_with(counter_add(&mutable reg, &requests, &colon, 1.0), metrics_error.invalid_name())) { return 26; };
+    assert(fails_with(counter_add(&mutable reg, &requests, &colon, 1.0), metrics_error.invalid_name()));
+}
 
+@@test
+def spans_nest_and_export(): unit {
     // ------------------------------------------------------------ trace
     let id: vector u8 = unhex("4bf92f3577b34da6a3ce929d0e0e4736");
     let spans: mutable tracer;
     match tracer_new(&id, 1) with
-    | option.none -> { return 30; }
+    | option.none -> { panic("tracer_new failed"); }
     | option.some(t) -> { spans := t; };
     let request_name: string = "request";
     let db_name: string = "db";
     let root: uint = span_start(&mutable spans, &request_name, 0, 1000);
     let child: uint = span_start(&mutable spans, &db_name, root, 1500);
-    if ((root == 0) || (child == 0) || (root == child)) { return 31; };
-    if (!span_end(&mutable spans, child, 1800)) { return 32; };
-    if (span_end(&mutable spans, child, 1900)) { return 33; };
+    assert(!(root == 0));
+    assert(!(child == 0));
+    assert(!(root == child));
+    assert(span_end(&mutable spans, child, 1800));
+    assert(!span_end(&mutable spans, child, 1900));
     match span_duration_ns(&spans, child) with
-    | option.some(d) -> { if (d != 300) { return 34; }; }
-    | option.none -> { return 35; };
+    | option.some(d) -> { assert(d == 300); }
+    | option.none -> { assert(false); };
     match span_duration_ns(&spans, root) with
-    | option.some(_) -> { return 36; }
+    | option.some(_) -> { assert(false); }
     | option.none -> { };
     match span_parent(&spans, child) with
-    | option.some(p) -> { if (p != root) { return 37; }; }
-    | option.none -> { return 38; };
-    if (!span_add_field(&mutable spans, child, field_text("table", "users"))) { return 39; };
-    if (!span_set_status(&mutable spans, child, span_status.ok())) { return 40; };
+    | option.some(p) -> { assert(p == root); }
+    | option.none -> { assert(false); };
+    assert(span_add_field(&mutable spans, child, field_text("table", "users")));
+    assert(span_set_status(&mutable spans, child, span_status.ok()));
     let trace_hex: string = trace_id_text(&spans);
     let want_trace: string = "4bf92f3577b34da6a3ce929d0e0e4736";
-    if (!text_is(&trace_hex, &want_trace)) { return 41; };
+    assert(text_is(&trace_hex, &want_trace));
 
     let lines: string = ended_spans_to_json(&spans);
     let child_hex: string = span_id_text(child);
     let root_hex: string = span_id_text(root);
     let head: string = join_parts("{\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\",\"span_id\":\"", &child_hex, "\",\"parent_id\":\"");
     let want_lines: string = join_parts(head, &root_hex, "\",\"name\":\"db\",\"start_ns\":1500,\"end_ns\":1800,\"status\":\"ok\",\"fields\":{\"table\":\"users\"}}\n");
-    if (!text_is(&lines, &want_lines)) { return 42; };
+    assert(text_is(&lines, &want_lines));
     drop_ended_spans(&mutable spans);
-    if (span_count(&spans) != 1) { return 43; };
-    if (!span_end(&mutable spans, root, 2000)) { return 44; };
+    assert(span_count(&spans) == 1);
+    assert(span_end(&mutable spans, root, 2000));
+}
+
+@@test
+def traceparent_headers(): unit {
+    // ------------------------------------------------------------ trace
+    let id: vector u8 = unhex("4bf92f3577b34da6a3ce929d0e0e4736");
+    let spans: mutable tracer;
+    match tracer_new(&id, 1) with
+    | option.none -> { panic("tracer_new failed"); }
+    | option.some(t) -> { spans := t; };
+    let request_name: string = "request";
+    let db_name: string = "db";
+    let root: uint = span_start(&mutable spans, &request_name, 0, 1000);
+    let child: uint = span_start(&mutable spans, &db_name, root, 1500);
+    assert(span_end(&mutable spans, child, 1800));
+    assert(!span_end(&mutable spans, child, 1900));
+    assert(span_add_field(&mutable spans, child, field_text("table", "users")));
+    assert(span_set_status(&mutable spans, child, span_status.ok()));
+    let child_hex: string = span_id_text(child);
+    drop_ended_spans(&mutable spans);
+    assert(span_end(&mutable spans, root, 2000));
 
     // traceparent.
     let header: string = traceparent_header(&spans, child, true);
     let want_header: string = join_parts("00-4bf92f3577b34da6a3ce929d0e0e4736-", &child_hex, "-01");
-    if (!text_is(&header, &want_header)) { return 50; };
+    assert(text_is(&header, &want_header));
     let incoming: string = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
     let context: trace_context;
     match parse_traceparent(&incoming) with
-    | option.none -> { return 51; }
+    | option.none -> { panic("parse_traceparent failed"); }
     | option.some(c) -> { context := c; };
-    if (context.معرف_الأب != 0x00f067aa0ba902b7) { return 52; };
-    if (!context.مأخوذ_عينة) { return 53; };
+    assert(context.معرف_الأب == 0x00f067aa0ba902b7);
+    assert(context.مأخوذ_عينة);
     let refused: vector string = [
         "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
         "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
@@ -164,48 +218,62 @@ def main(): int {
     ];
     for r in &refused {
         match parse_traceparent(r) with
-        | option.some(_) -> { return 54; }
+        | option.some(_) -> { assert(false); }
         | option.none -> { };
     }
     let later: string = "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00-extra";
     match parse_traceparent(&later) with
-    | option.none -> { return 55; }
-    | option.some(c) -> { if (c.مأخوذ_عينة) { return 56; }; };
+    | option.none -> { assert(false); }
+    | option.some(c) -> { assert(!c.مأخوذ_عينة); };
+}
+
+@@test
+def a_trace_continues_from_its_context(): unit {
+    let incoming: string = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let context: trace_context;
+    match parse_traceparent(&incoming) with
+    | option.none -> { panic("parse_traceparent failed"); }
+    | option.some(c) -> { context := c; };
 
     let continued: mutable tracer;
     match tracer_from_context(&context, 5) with
-    | option.none -> { return 57; }
+    | option.none -> { panic("tracer_from_context failed"); }
     | option.some(t) -> { continued := t; };
     let handler_name: string = "handler";
     let handler: uint = span_start(&mutable continued, &handler_name, 0, 10);
     match span_parent(&continued, handler) with
-    | option.some(p) -> { if (p != 0x00f067aa0ba902b7) { return 58; }; }
-    | option.none -> { return 59; };
+    | option.some(p) -> { assert(p == 0x00f067aa0ba902b7); }
+    | option.none -> { assert(false); };
+}
 
+@@test
+def malformed_trace_ids_are_rejected(): unit {
     let zero_id: vector u8 = unhex("00000000000000000000000000000000");
     match tracer_new(&zero_id, 1) with
-    | option.some(_) -> { return 60; }
+    | option.some(_) -> { assert(false); }
     | option.none -> { };
     let short_id: vector u8 = unhex("4bf92f3577b34da6a3ce929d0e0e47");
     match tracer_new(&short_id, 1) with
-    | option.some(_) -> { return 61; }
+    | option.some(_) -> { assert(false); }
     | option.none -> { };
+}
 
+@@test
+def spans_use_the_clock(): unit {
     // The host side: a random trace id and the clock.
     let timed: mutable tracer;
     match tracer_new_random() with
-    | result.err(_) -> { return 70; }
+    | result.err(_) -> { panic("tracer_new_random failed"); }
     | result.ok(t) -> { timed := t; };
     let work_name: string = "work";
     let work: uint;
     match span_start_now(&mutable timed, &work_name, 0) with
-    | result.err(_) -> { return 71; }
+    | result.err(_) -> { panic("span_start_now failed"); }
     | result.ok(s) -> { work := s; };
     match span_end_now(&mutable timed, work) with
-    | result.ok(ended) -> { if (!ended) { return 72; }; }
-    | result.err(_) -> { return 75; };
+    | result.ok(ended) -> { assert(ended); }
+    | result.err(_) -> { assert(false); };
     match span_duration_ns(&timed, work) with
-    | option.some(d) -> { if (d < 0) { return 73; }; }
-    | option.none -> { return 74; };
-    return 0;
+    | option.some(d) -> { assert(d >= 0); }
+    | option.none -> { assert(false); };
 }
