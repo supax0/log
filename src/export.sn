@@ -7,13 +7,13 @@
 // Ended spans are written as JSON lines to standard error, or returned as
 // text for any other destination; a metrics registry is written in the text
 // exposition format to a file (replacing it) or to standard output.
-استورد المكتبة.دخ.اطبع;
+استورد المكتبة.دخ.دخ_قياسي.طباعة;
 استورد سجلات.تتبع;
 استورد سجلات.مقاييس;
 استورد المكتبة.ملفات.كتابة_ملف;
-استورد المكتبة.وقت.الوقت;
-استورد المكتبة.نظام_التشغيل.عشوائية;
-استورد المكتبة.نظام_التشغيل.أخطاء;
+استورد المكتبة.وقت;
+استورد المكتبة.نظام.عشوائية;
+استورد المكتبة.نظام.دخ.أخطاء;
 
 عرف بايتات_عشوائية(العدد: طبيعي): نتيجة متجه ط8، عدد {
     ليكن المخزن: متغير متجه ط8 = [];

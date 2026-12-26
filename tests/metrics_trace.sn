@@ -9,16 +9,15 @@
 // parsed, and malformed ones refused; a tracer continued from a context
 // parents its root spans on the remote span. A tracer with a random id
 // times a span with the clock.
-import std.debug.assert;
-import std.process.panic;
+import std.panicking;
 import log.metrics;
 import log.trace;
 import log.structured;
 import log.export;
-import std.io.print;
+import std.io.stdio.print;
 import data_encoding.hex;
-import std.text.compare;
-import std.text.transform;
+import std.str.traits;
+import std.slice.join;
 
 def text_is(got: &string, want: &string): bool {
     if (!texts_equal(got, want)) {

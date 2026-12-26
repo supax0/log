@@ -1,8 +1,9 @@
 // A logger writes to standard error and drops messages below its level;
 // log_fmt formats its message with std.fmt.
-import std.io.println;
+import std.io.stdio.println;
 import log.logger;
-import std.fmt.fmt;
+import std.fmt.rt;
+import std.fmt;
 
 def main(): int {
     let logger: logger = new_logger(log_level.info());

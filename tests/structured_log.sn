@@ -4,12 +4,12 @@
 // coming before the entry's own; a given time leading the line; the level
 // filter; level names parsed case-insensitively; the current time in
 // RFC 3339; and writing entries to standard error.
-import std.debug.assert;
+import std.panicking;
 import log.logger;
 import log.structured;
-import std.text.compare;
-import std.io.print;
-import std.math.float;
+import std.str.traits;
+import std.io.stdio.print;
+import std.num.f64;
 
 def line_is(logger: &structured_logger, level: log_level, message: string, fields: vector log_field, want: string): bool {
     let got: string = format_log_line(logger, level, &message, &fields, option.none());
@@ -45,7 +45,7 @@ def json_values_are_escaped(): unit {
     let infinite: f64 = f64_from_bits(0x7FF0000000000000);
     if (!line_is(&json, log_level.info(), "x", [field_float("v", infinite)],
         "{\"level\":\"INFO\",\"msg\":\"x\",\"v\":\"inf\"}")) {
-        // The text of infinity comes from std.text.float; only its quoting
+        // The text of infinity comes from std.string.float; only its quoting
         // is checked here.
         let fields: vector log_field = [field_float("v", infinite)];
         let m: string = "x";
